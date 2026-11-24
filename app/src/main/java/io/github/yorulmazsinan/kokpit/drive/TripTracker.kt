@@ -38,6 +38,7 @@ class TripTracker(private val resetAfterSleepMs: Long = 30 * 60_000L) {
     private var lastAccepted: Fix? = null
     private var lastFix: Fix? = null
     private var lastSpeedMps: Float? = null
+    private var jumpCandidate: Fix? = null
 
     fun onWake(elapsedMs: Long) {
         val slept = sleptAtMs
@@ -46,6 +47,7 @@ class TripTracker(private val resetAfterSleepMs: Long = 30 * 60_000L) {
         sleptAtMs = null
         lastAccepted = null
         lastFix = null
+        jumpCandidate = null
     }
 
     fun onSleep(elapsedMs: Long) {
@@ -63,7 +65,11 @@ class TripTracker(private val resetAfterSleepMs: Long = 30 * 60_000L) {
             val seconds = (fix.elapsedMs - previous.elapsedMs) / 1000.0
             if (seconds <= 0) return
             val kmh = meters / seconds * 3.6
-            if (kmh > MAX_PLAUSIBLE_KMH) return
+            if (kmh > MAX_PLAUSIBLE_KMH) {
+                reanchorIfConfirmed(fix)
+                return
+            }
+            jumpCandidate = null
             val moving = fix.speedMps?.let { it >= MIN_MOVING_MPS } ?: (meters >= maxOf(previous.accuracyM, fix.accuracyM))
             if (!moving) {
                 // Parked or idling: GPS wanders a few meters; keep the anchor, add nothing.
@@ -77,6 +83,29 @@ class TripTracker(private val resetAfterSleepMs: Long = 30 * 60_000L) {
         lastAccepted = fix
         lastFix = fix
         lastSpeedMps = fix.speedMps ?: computedSpeed
+    }
+
+    /**
+     * A jump the car could not have driven is dropped as a GPS glitch. If the next fix agrees
+     * with it, the anchor was the wrong one (a stale first fix after a cold start, an emulator
+     * that starts elsewhere): start over from there without counting the jump as distance.
+     */
+    private fun reanchorIfConfirmed(fix: Fix) {
+        val candidate = jumpCandidate
+        jumpCandidate = fix
+        val speedMps = candidate?.let { stepSpeedMps(it, fix) } ?: return
+        jumpCandidate = null
+        lastAccepted = fix
+        lastFix = fix
+        lastSpeedMps = fix.speedMps ?: speedMps
+    }
+
+    /** Speed between two fixes, or null when the step is impossible. */
+    private fun stepSpeedMps(from: Fix, to: Fix): Float? {
+        val seconds = (to.elapsedMs - from.elapsedMs) / 1000.0
+        if (seconds <= 0) return null
+        val mps = haversineMeters(from.lat, from.lon, to.lat, to.lon) / seconds
+        return if (mps * 3.6 > MAX_PLAUSIBLE_KMH) null else mps.toFloat()
     }
 
     /** Last accepted position, for coarse uses like weather when no last-known location exists. */

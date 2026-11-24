@@ -72,6 +72,35 @@ class TripTrackerTest {
     }
 
     @Test
+    fun wrongAnchorIsReplacedOnceTwoFixesAgree() {
+        // First fix far away (stale position after a cold start, or the emulator's default),
+        // then the real position: the jump is impossible, but the fixes after it agree.
+        tracker.onWake(0)
+        tracker.onFix(Fix(1000, 37.422, -122.084, accuracyM = 20f, speedMps = 0f, bearingDeg = null))
+        val start = 5 * MIN
+        val step = 14.0 / METERS_PER_DEG_LAT
+        tracker.onFix(Fix(start, lat, 29.0, accuracyM = 5f, speedMps = 14f, bearingDeg = 0f))
+        tracker.onFix(Fix(start + 1000, lat + step, 29.0, accuracyM = 5f, speedMps = 14f, bearingDeg = 0f))
+        tracker.onFix(Fix(start + 2000, lat + 2 * step, 29.0, accuracyM = 5f, speedMps = 14f, bearingDeg = 0f))
+        val snap = tracker.snapshot(start + 2500)
+        assertTrue(snap.hasFix)
+        assertEquals(50, snap.speedKmh)
+        assertTrue("jump counted as ${tracker.distanceMeters} m", tracker.distanceMeters < 100.0)
+    }
+
+    @Test
+    fun outliersThatDisagreeKeepTheAnchor() {
+        tracker.onWake(0)
+        drive(0, 10 * MIN, 10_000.0)
+        val t = 10 * MIN
+        val before = tracker.distanceMeters
+        tracker.onFix(Fix(t + 1000, lat + 2_000 / METERS_PER_DEG_LAT, 29.0, accuracyM = 5f, speedMps = null, bearingDeg = null))
+        tracker.onFix(Fix(t + 2000, lat - 2_000 / METERS_PER_DEG_LAT, 29.0, accuracyM = 5f, speedMps = null, bearingDeg = null))
+        drive(t + 2000, t + 62_000, 1_000.0)
+        assertEquals(before + 1_000.0, tracker.distanceMeters, 1.0)
+    }
+
+    @Test
     fun staleFixMeansNoSpeed() {
         tracker.onWake(0)
         tracker.onFix(Fix(1000, lat, 29.0, accuracyM = 5f, speedMps = 10f, bearingDeg = 90f))
