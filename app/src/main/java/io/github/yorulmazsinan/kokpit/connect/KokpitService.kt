@@ -173,7 +173,15 @@ class KokpitService : Service() {
             val intent = Intent(context, KokpitService::class.java)
                 .putExtra(EXTRA_COLD_BOOT, coldBoot)
                 .putExtra(EXTRA_POWER_ACTION, powerAction)
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            // A plain start first: it has no deadline. startForegroundService() demands
+            // startForeground() within 5 s, and at power-on an MT8227L unit is so busy (load ~25,
+            // Kokpit's home screen starting on the same main thread) that onCreate can come too
+            // late: "Context.startForegroundService() did not then call Service.startForeground()",
+            // Kokpit crashes and Android asks for another home app. A plain start works whenever
+            // Kokpit is in the foreground, which as home screen it is at power-on; only from the
+            // background does Android 8 refuse it, and then the foreground start follows.
+            runCatching { context.startService(intent) }
+                .recoverCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun createChannel(context: Context) {
