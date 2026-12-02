@@ -42,7 +42,9 @@ class CallLogRepository(private val context: Context, private val scope: Corouti
 
     /** Pulls the phone's call history onto the unit; the provider observer then refreshes [calls]. */
     fun downloadFromPhone() {
-        scope.launch(Dispatchers.IO) { VendorCallLog.download(context) }
+        // On the main thread: the vendor's BluetoothPBManager.getInstance() creates a Handler,
+        // which on an IO thread (no Looper) fails with "Looper.mQueue on a null object reference".
+        scope.launch(Dispatchers.Main) { VendorCallLog.download(context) }
     }
 
     private fun query(): List<CallEntry> = runCatching {

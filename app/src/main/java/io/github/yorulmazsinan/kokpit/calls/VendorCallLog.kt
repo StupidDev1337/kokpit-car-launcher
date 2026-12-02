@@ -53,15 +53,19 @@ object VendorCallLog {
     fun query(context: Context, limit: Int = 30): List<CallEntry> {
         val uri = uri ?: return emptyList()
         return runCatching {
-            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            // Newest first by call time. On an FF-5000 the provider is not in time order (a PBAP
+            // download inserts the newest calls first), so walking it backwards showed the oldest.
+            val sorted = runCatching { context.contentResolver.query(uri, null, null, null, "call_time DESC") }.getOrNull()
+            val newestFirst = sorted != null
+            (sorted ?: context.contentResolver.query(uri, null, null, null, null))?.use { c ->
                 val name = c.getColumnIndex("display_name")
                 val number = c.getColumnIndex("phone_number")
                 val type = c.getColumnIndex("call_type")
                 val time = c.getColumnIndex("call_time")
                 if (number < 0) return@use emptyList()
-                // Oldest first in the provider; walk backwards for the newest calls.
                 buildList {
-                    if (!c.moveToLast()) return@buildList
+                    // Without a sort, assume the provider's oldest-first order and walk backwards.
+                    if (!(if (newestFirst) c.moveToFirst() else c.moveToLast())) return@buildList
                     do {
                         val entry = vendorCallEntry(
                             name = name.takeIf { it >= 0 }?.let(c::getString),
@@ -70,7 +74,7 @@ object VendorCallLog {
                             time = time.takeIf { it >= 0 }?.let(c::getString),
                         )
                         if (entry != null) add(entry)
-                    } while (size < limit && c.moveToPrevious())
+                    } while (size < limit && (if (newestFirst) c.moveToNext() else c.moveToPrevious()))
                 }
             }.orEmpty().also { lastError = null }
         }.getOrElse {
